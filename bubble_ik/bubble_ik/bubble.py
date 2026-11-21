@@ -1,3 +1,20 @@
+"""bubble.py
+
+    *Reworked point_publisher class
+    
+    Publishes a point @ randomized (x, y, z) position at randomized scale
+    
+    This generates:
+        Point message (PointStamped)
+            header:
+                stamp (timestamp)
+                frame_id (coord frame)
+            point:
+                x, y, z
+
+        Visualization marker array (MarkerArray)
+"""
+
 import rclpy
 import numpy as np
 
@@ -55,6 +72,7 @@ class BubbleNode(Node):
         self.p.y = float(self.rng.uniform(*Y_RANGE))
         self.p.z = float(self.rng.uniform(*Z_RANGE))
         self.scale = float(self.rng.uniform(*SCALE_RANGE))
+
 
     def publish(self):
         stamp = self.get_clock().now().to_msg()

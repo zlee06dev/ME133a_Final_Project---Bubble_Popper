@@ -1,3 +1,9 @@
+"""candidate_visualizer.py
+
+    Subscribe to bubble point message for target point
+    Solve Baxter IK
+    Cycles through multiple IK solutions
+"""
 
 import os
 import xml.etree.ElementTree as ET
@@ -6,10 +12,12 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from geometry_msgs.msg import PointStamped
 from ament_index_python.packages import get_package_share_directory
 
 from .ik import BaxterIK
 
+START_Q = np.array([0.0, -0.5, 0.0, 0.8, 0.0, 0.4, 0.0])
 
 class CandidateVisualizer(Node):
 
@@ -24,42 +32,16 @@ class CandidateVisualizer(Node):
 
         self.ik = BaxterIK(urdf_path)
 
-        self.q_current = np.array([
-            0.0, -0.5, 0.0, 0.8, 0.0, 0.4, 0.0
-        ])
+        self.q_current = START_Q
+        self.target = None
+        self.candidates = []
 
-        q_reference = self.q_current + np.array([
-            0.2, 0.1, -0.15, 0.1, 0.05, -0.1, 0.15
-        ])
-
-        self.target = self.ik.position(
-            "left", q_reference
+        self.create_subscription(
+            PointStamped,
+            '/target_point',
+            self.target_callback,
+            10
         )
-
-        self.candidates = self.ik.solve_candidates(
-            "left",
-            self.target,
-            self.q_current,
-            num_attempts=80,
-            max_solutions=6
-        )
-
-        if not self.candidates:
-            raise RuntimeError("No IK candidates found")
-
-        self.get_logger().info(
-            f"Found {len(self.candidates)} candidates"
-        )
-        self.get_logger().info(
-            f"Target: {np.round(self.target, 4)}"
-        )
-
-        for i, c in enumerate(self.candidates):
-            self.get_logger().info(
-                f"Candidate {i + 1}: "
-                f"q={np.round(c['q'], 3)}, "
-                f"error={c['error']:.5f}"
-            )
 
         self.arm_joint_names = [
             f"{side}_{name}"
@@ -110,8 +92,46 @@ class CandidateVisualizer(Node):
 
         self.show_candidate()
 
+    def target_callback(self, msg):
+        new_target = np.array([
+            msg.point.x, msg.point.y, msg.point.z
+        ])
+
+        if self.target is not None and np.allclose(new_target, self.target):
+            return
+
+        self.target = new_target
+        self.get_logger().info(
+            f"New target: {np.round(self.target, 4)}"
+        )
+
+        self.candidates = self.ik.solve_candidates(
+            "left",
+            self.target,
+            self.q_current,
+            num_attempts=80,
+            max_solutions=6
+        )
+
+        self.index = 0
+
+        if not self.candidates:
+            self.get_logger().warn("No IK candidates found for this target")
+            return
+
+        self.get_logger().info(
+            f"Found {len(self.candidates)} candidates"
+        )
+        for i, c in enumerate(self.candidates):
+            self.get_logger().info(
+                f"Candidate {i + 1}: "
+                f"q={np.round(c['q'], 3)}, "
+                f"error={c['error']:.5f}"
+            )
+
     def show_candidate(self):
-        c = self.candidates[self.index]
+        if not self.candidates:
+            return
 
         self.get_logger().info(
             f"Showing candidate {self.index + 1}/"
@@ -119,6 +139,9 @@ class CandidateVisualizer(Node):
         )
 
     def next_candidate(self):
+        if not self.candidates:
+            return
+
         self.index = (
             self.index + 1
         ) % len(self.candidates)
@@ -126,6 +149,9 @@ class CandidateVisualizer(Node):
         self.show_candidate()
 
     def publish_state(self):
+        if not self.candidates:
+            return
+
         q_left = self.candidates[self.index]["q"]
         q_right = self.q_current
 
