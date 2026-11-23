@@ -30,7 +30,6 @@ class CandidateVisualizer(Node):
         self.candidates = []
         self.index = 0
 
-        # Store each arm's current movement, not a single shared 7-joint pose.
         self.from_left = START_Q.copy()
         self.from_right = START_Q.copy()
         self.goal_left = START_Q.copy()
@@ -43,7 +42,6 @@ class CandidateVisualizer(Node):
             for name in self.ik.ik.JOINTS
         ]
 
-        # Keep the original URDF's other movable joints at their default angle.
         self.other_joint_names = []
         self.other_joint_positions = []
         root = ET.parse(urdf_path).getroot()
@@ -125,7 +123,6 @@ class CandidateVisualizer(Node):
         self.index = 0
 
         if not self.candidates:
-            # Do not keep moving toward a previous bubble if the new one is unreachable.
             self.from_left = q_left.copy()
             self.from_right = q_right.copy()
             self.goal_left = q_left.copy()
