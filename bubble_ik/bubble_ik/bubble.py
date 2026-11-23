@@ -55,7 +55,7 @@ class BubbleNode(Node):
         self.markermsg.ns = "target"
         self.markermsg.id = 1
         self.markermsg.type = Marker.SPHERE
-        self.markermsg.pose.orientation = Quaternion()
+        self.markermsg.pose.orientation = Quaternion(w=1.0)
         self.markermsg.pose.position = self.p
         self.markermsg.scale = Vector3(x=self.scale, y=self.scale, z=self.scale)
         self.markermsg.color = ColorRGBA(r=0.7294, g=0.9725, b=0.9725, a=0.76)
