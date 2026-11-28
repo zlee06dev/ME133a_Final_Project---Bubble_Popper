@@ -18,19 +18,86 @@ class BaxterDualIK:
         J[:3, :7] = self.ik.jacobian("left", q[:7])
         J[3:, 7:] = self.ik.jacobian("right", q[7:])
         return J
+        
+    @staticmethod
+    def contact_normal(theta, phi):
+        return np.array([np.cos(phi) * np.sin(theta),np.cos(phi) * np.cos(theta),np.sin(phi)])
 
     @staticmethod
-    def contact_targets(center, radius, angle_deg=0.0):
+    def contact_targets(center, radius, left_angle_deg=0.0, right_angle_deg=None, left_elevation_deg=0.0,right_elevation_deg=0.0):
         center = np.asarray(center, dtype=float).reshape(3)
         radius = float(radius)
 
         if (not np.all(np.isfinite(center))or not np.isfinite(radius)or radius <= 0):
             raise ValueError("Sphere center must be finite and radius positive")
-        theta = np.deg2rad(angle_deg)
-        normal = np.array([np.sin(theta),np.cos(theta),0.0])
-        target_left = center + radius * normal
-        target_right = center - radius * normal
+        if right_angle_deg is None:
+			 right_angle_deg = left_angle_deg
+		#theta and phi	 
+        tl, tr, pl, pr = np.deg2rad([left_angle_deg,right_angle_deg,left_elevation_deg,right_elevation_deg])
+        nl = BaxterDualIK.contact_normal(tl, pl)
+        nr = BaxterDualIK.contact_normal(tr, pr)
+        target_left = center + radius * nl
+        target_right = center - radius * nr
         return target_left, target_right
+    
+    @staticmethod
+    def normal_derivatives(theta, phi):
+        dn_theta = np.array([np.cos(phi) * np.cos(theta),-np.cos(phi) * np.sin(theta),0.0])
+        dn_phi = np.array([-np.sin(phi) * np.sin(theta),-np.sin(phi) * np.cos(theta),np.cos(phi)])
+    return dn_theta, dn_phi
+    
+    def augmented_jacobian(self, z, radius):
+		#see notes on doc why i define it like this
+        J = np.zeros((6, 18))
+        J[:, :14] = self.jacobian(z[:14])
+        tl, tr, pl, pr = z[14:18]
+        dl_t, dl_p = self.normal_derivatives(tl, pl)
+        dr_t, dr_p = self.normal_derivatives(tr, pr)
+        J[:3, 14] = -radius * dl_t
+        J[:3, 16] = -radius * dl_p
+        J[3:, 15] = radius * dr_t
+        J[3:, 17] = radius * dr_p
+        return J
+        
+    #fml: weights not sure here and can be edited
+    def secondary_cost(self, z, q_current,weights=(2.0, 5.0, 1.0)):
+        wc, wl, wr = weights
+        tl, tr, pl, pr = z[14:18]
+        nl = self.contact_normal(tl, pl)
+        nr = self.contact_normal(tr, pr)
+        
+        #1: contact pos to bubble center
+        h_center = 0.5 * np.dot(nl - nr, nl - nr)
+        
+        #2: injured left arm
+        dl = z[:7] - q_current[:7]
+        h_left = 0.5 * np.dot(dl, dl)
+        
+        #3: healthy right arm
+        dr = z[7:14] - q_current[7:]
+        h_right = 0.5 * np.dot(dr, dr)
+        
+        #TODO: need to add limits for shoulder, elbow, and wrist here
+        #TODO: also hand should face the center!!! all coeff also need edit to suitable ones
+
+        return float(wc * h_center+ wl * h_left+ wr * h_right)
+        
+    def secondary_gradient(self, z, q_current,weights=(2.0, 5.0, 1.0)):
+		wc, wl, wr = weights
+		tl, tr, pl, pr = z[14:18]
+		nl = self.contact_normal(tl, pl)
+        nr = self.contact_normal(tr, pr)
+		grad = np.zeros(18)
+		grad[:7] = wl * (z[:7] - q_current[:7])
+		grad[:14] = wl * (z[:14] - q_current[:14])
+		dl_t,dl_p = self.normal_derivatives(tl,pl)
+		dr_t,dr_p = self.normal_derivatives(tr,pr)
+		grad[14] = -wc * np.dot(dl_t,nr)
+		grad[15] = -wc * np.dot(nl,dr_t)
+		grad[16] = -wc * np.dot(dl_p,nr)
+		grad[17] = -wc * np.dot(nl,dr_p)
+		return grad
+		
 
     def solve(self, target_left, target_right,q_left_initial, q_right_initial,max_iter=250, tol=0.004, damping=0.05):
         targets = np.concatenate((
