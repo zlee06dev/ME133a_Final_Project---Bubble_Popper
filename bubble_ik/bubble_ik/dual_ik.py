@@ -31,7 +31,7 @@ class BaxterDualIK:
         if (not np.all(np.isfinite(center))or not np.isfinite(radius)or radius <= 0):
             raise ValueError("Sphere center must be finite and radius positive")
         if right_angle_deg is None:
-			 right_angle_deg = left_angle_deg
+			right_angle_deg = left_angle_deg
 		#theta and phi	 
         tl, tr, pl, pr = np.deg2rad([left_angle_deg,right_angle_deg,left_elevation_deg,right_elevation_deg])
         nl = BaxterDualIK.contact_normal(tl, pl)
@@ -44,7 +44,7 @@ class BaxterDualIK:
     def normal_derivatives(theta, phi):
         dn_theta = np.array([np.cos(phi) * np.cos(theta),-np.cos(phi) * np.sin(theta),0.0])
         dn_phi = np.array([-np.sin(phi) * np.sin(theta),-np.sin(phi) * np.cos(theta),np.cos(phi)])
-    return dn_theta, dn_phi
+        return dn_theta, dn_phi
     
     def augmented_jacobian(self, z, radius):
 		#see notes on doc why i define it like this
@@ -89,7 +89,7 @@ class BaxterDualIK:
         nr = self.contact_normal(tr, pr)
 		grad = np.zeros(18)
 		grad[:7] = wl * (z[:7] - q_current[:7])
-		grad[:14] = wl * (z[:14] - q_current[:14])
+		grad[7:14] = wl * (z[7:14] - q_current[7:14])
 		dl_t,dl_p = self.normal_derivatives(tl,pl)
 		dr_t,dr_p = self.normal_derivatives(tr,pr)
 		grad[14] = -wc * np.dot(dl_t,nr)
@@ -99,7 +99,7 @@ class BaxterDualIK:
 		return grad
 		
 
-    def solve(self, target_left, target_right,q_left_initial, q_right_initial,max_iter=250, tol=0.004, damping=0.05):
+    def solve_primary(self, target_left, target_right,q_left_initial, q_right_initial,max_iter=250, tol=0.004, damping=0.05):
         targets = np.concatenate((
             np.asarray(target_left, dtype=float).reshape(3),
             np.asarray(target_right, dtype=float).reshape(3)))
@@ -135,35 +135,45 @@ class BaxterDualIK:
         p_left, p_right = self.positions(q)
         largest_error = max(np.linalg.norm(targets[:3] - p_left),np.linalg.norm(targets[3:] - p_right))
 
-        return (q.copy(),False,float(largest_error),max_iter)
+        return (q.copy(),bool(largest_error<tool),float(largest_error),max_iter)
+        
+    def solve_secondary(self, z, q_current, center, radius,weights=(2.0, 5.0, 1.0),max_steps=100, tol=1e-6):
+		# TODO: need to finish secondary task solver here
+		status = "not yet defined"
+		return z,status
 
-    def solve_candidates(self,center,radius,q_left_current,q_right_current,contact_angles=(-40, -20, 0, 20, 40)):
-        q_current = np.concatenate((
-            np.asarray(q_left_current, dtype=float).reshape(7),
-            np.asarray(q_right_current, dtype=float).reshape(7)))
-
-        candidates = []
-
-        for angle in contact_angles:
-            target_left, target_right = self.contact_targets(center,radius,angle)
-            q, success, error, iterations = self.solve(target_left,target_right,q_current[:7],q_current[7:])
-
-            if not success:
-                continue
-
-            actual_left, actual_right = self.positions(q)
-
-            candidates.append({
-                "q": q,
-                "q_left": q[:7].copy(),
-                "q_right": q[7:].copy(),
-                "target_left": target_left,
-                "target_right": target_right,
-                "position_left": actual_left,
-                "position_right": actual_right,
-                "angle_deg": float(angle),
-                "error": float(error),
-                "iterations": iterations
-            })
-
-        return candidates
+    def solve(self, center, radius,q_left_current, q_right_current,weights=(2.0, 5.0, 1.0),secondary_steps=100,tol=1e-6):
+        # fml: just a rough idea here, may need to edit
+        q_current = np.concatenate((q_left_current,q_right_current))
+        angles_initial = np.zeros(4)
+        target_left, target_right = self.contact_targets(center, radius,*np.rad2deg(angles_initial))
+        q, success, error, iterations = self.solve_primary(target_left,target_right,q_current[:7],q_current[7:14],tol=tol)
+        if not success:
+            return None
+        z = np.concatenate((q, angles_initial))
+        cost_before = self.secondary_cost(z, q_current, weights)
+        z, status = self.solve_secondary(z, q_current, center, radius, weights=weights, max_steps=secondary_steps, tol=tol)
+        q = z[:14].copy()
+        tl, tr, pl, pr = np.rad2deg(z[14:18])
+        target_left, target_right = self.contact_targets(center, radius, tl, tr, pl, pr)
+        actual_left, actual_right = self.positions(q)
+        error = max(np.linalg.norm(target_left - actual_left),np.linalg.norm(target_right - actual_right))
+        if error >= tol:
+            return None
+        return {
+            "q": q,
+            "q_left": q[:7].copy(),
+            "q_right": q[7:14].copy(),
+            "target_left": target_left,
+            "target_right": target_right,
+            "position_left": actual_left,
+            "position_right": actual_right,
+            "angle_left_deg": float(tl),
+            "angle_right_deg": float(tr),
+            "elevation_left_deg": float(pl),
+            "elevation_right_deg": float(pr),
+            "cost_before": float(cost_before),
+            "cost": self.secondary_cost(z, q_current, weights),
+            "error": float(error),
+            "secondary_status": status
+        }
