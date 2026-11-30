@@ -191,7 +191,7 @@ class BaxterDualIK:
         q_current = np.concatenate((q_left_current, q_right_current))
         angles_initial = np.zeros(4)
         target_left, target_right = self.contact_targets(center, radius,*np.rad2deg(angles_initial))
-        q, success, error, iterations = self.solve_primary(target_left,target_right,q_current[:7],q_current[7:14],tol=tol)
+        q, success, error, iterations = self.solve_primary(target_left,target_right,q_current[:7],q_current[7:14],tol=TOL)
         if not success:
             return None
         z = np.concatenate((q, angles_initial))
@@ -242,6 +242,8 @@ class BaxterDualIK:
                     "q_right": q[7:14],
                     "q": q,
                     "angle_deg": angle_deg,
+                    "elevation_deg": elev_deg,
+                    "angles": np.deg2rad([angle_deg, angle_deg, elev_deg, elev_deg]),
                     "error": error
                 })
                 
@@ -250,8 +252,73 @@ class BaxterDualIK:
 
         return candidates
 
-    def best_candidate():
-        #TODO: select best candidate from secondary_cost score, run secondary to improve posture, verify
-        pass
+    def verify(self, z, center, radius):
+        # Max contact error of an 18-vector z (q + contact angles)
+        tl, tr, pl, pr = np.rad2deg(z[14:18])
+        target_left, target_right = self.contact_targets(center, radius, tl, tr, pl, pr)
+        actual_left, actual_right = self.positions(z[:14])
+        error = max(np.linalg.norm(target_left - actual_left), np.linalg.norm(target_right - actual_right))
+        return error, target_left, target_right, actual_left, actual_right
 
-    
+    def best_candidate(self, center, radius, q_left_current, q_right_current, candidates=None, refine_top=3):
+        """Select best candidate from secondary_cost score, run secondary to improve posture, verify
+        
+        1. Sweep contact angles for seeds (solve_candidates), unless given.
+        2. Rank seeds by secondary cost.
+        3. Refine the top 'refine_top' with the null-space secondary task.
+        4. Keep the lowest-cost result that stil touches the bubble.
+        Return a dict like solve(), or None if nothing valid.
+        """
+        center = np.asarray(center, dtype=float).reshape(3)
+        q_current = np.concatenate((np.asarray(q_left_current, dtype=float).reshape(7), np.asarray(q_right_current, dtype=float).reshape(7)))
+
+        if candidates is None:
+            candidates = self.solve_candidates(center, radius, q_current[:7], q_current[7:])
+
+        if not candidates:
+            return None
+
+        # Rank the raw seeds by cost
+        seeds = []
+        for c in candidates:
+            z = np.concatenate((c["q"], c["angles"]))
+            seeds.append((self.secondary_cost(z, q_current), z))
+
+        seeds.sort(key=lambda s: s[0])
+
+        best = None
+        for cost_before, z0 in seeds[:refine_top]:
+            z, status = self.solve_secondary(z0.copy(), q_current, center, radius)
+            error, tgt_l, tgt_r, act_l, act_r = self.verify(z, center, radius)
+
+            if error >= TOL:
+                # Secondary drifted off the bubble --> fall back to the raw seed
+                z, status = z0, "seef_only"
+                error, tgt_l, tgt_r, act_l, act_r = self.verify(z, center, radius)
+
+                if error >= TOL:
+                    continue
+
+            cost = self.secondary_cost(z, q_current)
+            if best is None or cost < best["cost"]:
+                tl, tr, pl, pr = np.rad2deg(z[14:18])
+                best = {
+                    "q": z[:14].copy(),
+                    "q_left": z[:7].copy(),
+                    "q_right": z[7:14].copy(),
+                    "z": z.copy(),
+                    "target_left": tgt_l,
+                    "target_right": tgt_r,
+                    "position_left": act_l,
+                    "position_right": act_r,
+                    "angle_left_deg": float(tl),
+                    "angle_right_deg": float(tr),
+                    "elevation_left_deg": float(pl),
+                    "elevation_right_deg": float(pr),
+                    "cost_before": float(cost_before),
+                    "cost": float(cost),
+                    "error": float(error),
+                    "secondary_status": status,
+                }
+                
+        return best
