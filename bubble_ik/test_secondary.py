@@ -43,3 +43,21 @@ t_left, t_right = dual.contact_targets(center, radius, tl, tr, pl, pr)
 a_left, a_right = dual.positions(z_opt[:14])
 drift = max(np.linalg.norm(t_left - a_left), np.linalg.norm(t_right - a_right))
 print("\nContact drift:", drift)
+
+#best candidate
+best = dual.best_candidate(center, radius, q_left, q_right)
+print("\nCost before:", best["cost_before"])
+print("Current cost:", best["cost"])
+print("Error:", best["error"])
+
+# print(f"{'alpha':>6} {'steps':>6} {'cost':>8} {'drift_mm':>9} {'status':>10} {'sec':>6}")
+# for alpha in (0.005, 0.01, 0.02, 0.05, 0.1):
+#     D.SECONDARY_ALPHA = alpha                      # read at runtime -> works
+#     for steps in (100, 300, 500, 800):
+#         t0 = time.time()
+#         z, status = dual.solve_secondary(z0.copy(), q_cur, center, radius,
+#                                          max_steps=steps)   # must pass explicitly
+#         dt = time.time() - t0
+#         drift = dual.verify(z, center, radius)[0]
+#         print(f"{alpha:6.2f} {steps:6d} {dual.secondary_cost(z, q_cur):8.3f} "
+#               f"{drift*1000:9.2f} {status:>10} {dt:6.1f}")
