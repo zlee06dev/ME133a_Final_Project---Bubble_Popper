@@ -27,8 +27,8 @@ class CandidateVisualizer(Node):
         self.ik = BaxterDualIK(urdf_path)
         self.target = None
         self.radius = None
-        self.candidates = []
-        self.index = 0
+        # self.candidates = []
+        # self.index = 0
 
         self.from_left = START_Q.copy()
         self.from_right = START_Q.copy()
@@ -67,7 +67,7 @@ class CandidateVisualizer(Node):
             self.bubble_callback, 10
         )
         self.create_timer(0.05, self.publish_state)
-        self.create_timer(CYCLE_SECONDS, self.next_candidate)
+        # self.create_timer(CYCLE_SECONDS, self.next_candidate)
         self.get_logger().info("Waiting for bubble marker...")
 
     @staticmethod
@@ -117,12 +117,10 @@ class CandidateVisualizer(Node):
 
     def plan_candidates(self, center, radius):
         q_left, q_right = self.interpolated_q()
-        self.candidates = self.ik.solve_candidates(
-            center, radius, q_left, q_right
-        )
-        self.index = 0
+        self.result = self.ik.solve(center, radius, q_left, q_right)
+        # self.index = 0
 
-        if not self.candidates:
+        if self.result is None:
             self.from_left = q_left.copy()
             self.from_right = q_right.copy()
             self.goal_left = q_left.copy()
@@ -130,32 +128,47 @@ class CandidateVisualizer(Node):
             self.motion_start_ns = self.get_clock().now().nanoseconds
             self.get_logger().warn("No dual-arm IK candidates found")
             return
+        self.move_to_result()
 
-        self.get_logger().info(
-            f"Found {len(self.candidates)} candidates (no ranking)"
-        )
-        self.move_to_candidate(0)
+        # self.get_logger().info(
+        #     f"Found {len(self.candidates)} candidates (no ranking)"
+        # )
+        # self.move_to_candidate(0)
 
-    def move_to_candidate(self, index):
-        candidate = self.candidates[index]
+    def move_to_result(self):
+        result = self.result
         q_left, q_right = self.interpolated_q()
         self.from_left = q_left.copy()
         self.from_right = q_right.copy()
-        self.goal_left = candidate["q_left"].copy()
-        self.goal_right = candidate["q_right"].copy()
+        self.goal_left = result["q_left"].copy()
+        self.goal_right = result["q_right"].copy()
         self.motion_start_ns = self.get_clock().now().nanoseconds
 
         self.get_logger().info(
-            f"Candidate {index + 1}/{len(self.candidates)}: "
-            f"angle={candidate['angle_deg']:.0f} deg, "
-            f"error={candidate['error']:.4f} m"
+            f"Result: "
+            f"error={result['error']:.4f} m"
         )
 
-    def next_candidate(self):
-        if len(self.candidates) <= 1:
-            return
-        self.index = (self.index + 1) % len(self.candidates)
-        self.move_to_candidate(self.index)
+    # def move_to_candidate(self, index):
+    #     candidate = self.candidates[index]
+    #     q_left, q_right = self.interpolated_q()
+    #     self.from_left = q_left.copy()
+    #     self.from_right = q_right.copy()
+    #     self.goal_left = candidate["q_left"].copy()
+    #     self.goal_right = candidate["q_right"].copy()
+    #     self.motion_start_ns = self.get_clock().now().nanoseconds
+
+    #     self.get_logger().info(
+    #         f"Candidate {index + 1}/{len(self.candidates)}: "
+    #         f"angle={candidate['angle_deg']:.0f} deg, "
+    #         f"error={candidate['error']:.4f} m"
+    #     )
+
+    # def next_candidate(self):
+    #     if len(self.candidates) <= 1:
+    #         return
+    #     self.index = (self.index + 1) % len(self.candidates)
+    #     self.move_to_candidate(self.index)
 
     def publish_state(self):
         q_left, q_right = self.interpolated_q()
