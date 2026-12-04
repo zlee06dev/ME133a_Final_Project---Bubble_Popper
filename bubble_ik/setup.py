@@ -31,8 +31,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'candidate_visualizer = bubble_ik.candidate_visualizer:main',
             'bubble = bubble_ik.bubble:main',
+            'trajectory = bubble_ik.trajectory:main'
         ],
     },
 )
