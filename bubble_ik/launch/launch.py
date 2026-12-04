@@ -32,7 +32,7 @@ def generate_launch_description():
         ),
         Node(
             package="bubble_ik",
-            executable="candidate_visualizer",
+            executable="trajectory",
         ),
         Node(
             package="bubble_ik",
