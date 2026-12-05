@@ -43,11 +43,7 @@ def axis_rotation(axis, angle):
         [-y, x, 0]
     ])
 
-    return (
-        np.eye(3)
-        + math.sin(angle) * K
-        + (1 - math.cos(angle)) * (K @ K)
-    )
+    return (np.eye(3)+ math.sin(angle) * K+ (1 - math.cos(angle)) * (K @ K))
 
 
 def transform(R, t):
@@ -62,61 +58,44 @@ class BaxterFK:
         root = ET.parse(urdf_path).getroot()
 
         # map child to parent
-        self.joints_by_child = {
-            joint.find("child").get("link"): joint
-            for joint in root.findall("joint")
-        }
+        self.joints_by_child = {joint.find("child").get("link"): joint for joint in root.findall("joint")}
+        
+        # save it -- to fix over a minute computation method1
+        self.chains = {}
+        for side in ("left", "right"):
+            link = f"{side}_gripper"
+            chain = []
+            while link != "base":
+                joint = self.joints_by_child[link]
+                origin = joint.find("origin")
+                xyz = [0., 0., 0.] if origin is None else list(map(float, origin.get("xyz", "0 0 0").split()))
+                rpy = [0., 0., 0.] if origin is None else list(map(float, origin.get("rpy", "0 0 0").split()))
+                active = joint.get("type") in ("revolute", "continuous")
+                axis = None
+                if active:
+                    axis = np.array(list(map(float, joint.find("axis").get("xyz").split())))
+                    axis /= np.linalg.norm(axis)
+                chain.append((joint.get("name"), transform(rpy_matrix(*rpy), xyz), axis))
+                link = joint.find("parent").get("link")
+            self.chains[side] = list(reversed(chain))
 
-    def calculate(self, side, joint_angles):
-        if side not in ("left", "right"):
-            raise ValueError("side must be left or right")
-
-        link = f"{side}_gripper"
-        chain = []
-
-        while link != "base":
-            if link not in self.joints_by_child:
-                raise ValueError(
-                    f"Cannot find joint connecting {link}"
-                )
-
-            joint = self.joints_by_child[link]
-            chain.append(joint)
-            link = joint.find("parent").get("link")
-
+    def calculate_with_jacobian(self, side, joint_angles):
         T = np.eye(4)
-
-        for joint in reversed(chain):
-            origin = joint.find("origin")
-
-            if origin is None:
-                xyz = [0.0, 0.0, 0.0]
-                rpy = [0.0, 0.0, 0.0]
-            else:
-                xyz = [
-                    float(v) for v in
-                    origin.get("xyz", "0 0 0").split()
-                ]
-                rpy = [
-                    float(v) for v in
-                    origin.get("rpy", "0 0 0").split()
-                ]
-
-            T = T @ transform(rpy_matrix(*rpy), xyz)
-
-            if joint.get("type") in ("revolute", "continuous"):
-                name = joint.get("name")
-                q = joint_angles[name]
-
-                axis = [
-                    float(v) for v in
-                    joint.find("axis").get("xyz").split()
-                ]
-
-                T = T @ transform(
-                    axis_rotation(axis, q),
-                    [0, 0, 0]
-                )
-
-        return T
+        axes = []
+        origins = []
+        names = []
+        for name, shift, axis in self.chains[side]:
+            T = T @ shift
+            if axis is not None:
+                origins.append(T[:3, 3].copy())
+                axes.append(T[:3, :3] @ axis)
+                names.append(name)
+                T = T @ transform(axis_rotation(axis, joint_angles[name]),[0, 0, 0])
+        p = T[:3, 3]
+        Jv = np.cross(np.array(axes),p - np.array(origins)).T
+        Jw = np.array(axes).T
+        return T, Jv, Jw, names
+        
+    def calculate(self, side, joint_angles):
+        return self.calculate_with_jacobian(side, joint_angles)[0]
 

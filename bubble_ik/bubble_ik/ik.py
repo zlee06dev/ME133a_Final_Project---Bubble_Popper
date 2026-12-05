@@ -58,28 +58,16 @@ class BaxterIK:
         T = self.fk.calculate(side, angles)
 
         return T[:3, 3].copy()
+        
+    def kinematics(self, side, q):
+        angles = self.angles_dict(side, q)
+        T, Jv, Jw, names = self.fk.calculate_with_jacobian(side, angles)
+        order = [names.index(f"{side}_{name}") for name in self.JOINTS]
+        return T[:3, 3].copy(), T[:3, :3].copy(), Jv[:, order], Jw[:, order]
 
     def jacobian(self, side, q, eps=1e-5):
-        q = np.asarray(q, dtype=float)
-
-        J = np.zeros((3, 7))
-
-        for i in range(7):
-            q_plus = q.copy()
-            q_minus = q.copy()
-
-            q_plus[i] += eps
-            q_minus[i] -= eps
-
-            p_plus = self.position(side, q_plus)
-            p_minus = self.position(side, q_minus)
-
-            J[:, i] = (
-                p_plus - p_minus
-            ) / (2.0 * eps)
-
-        return J
-
+        return self.kinematics(side, q)[2]
+        
     def solve(self,side,target,q_initial,max_iter=200,tol=0.003,damping=0.05):
         # use damped
         target = np.asarray(target, dtype=float).reshape(3)
@@ -113,6 +101,7 @@ class BaxterIK:
 
         return (q.copy(),False,float(final_error),max_iter)
 
+    # fml: dont think we need this any more..(it is just for first step) but we dont use it anymore so i ll not delete it
     def solve_candidates(self,side,target,q_current,num_attempts=40,max_solutions=10,min_joint_distance=0.25,seed=42):
         #find multiple sol with different seeds
         if side not in self.limits:
