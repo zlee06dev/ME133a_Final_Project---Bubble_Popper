@@ -26,7 +26,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 X_RANGE = (0.3, 1.0)
 Y_RANGE = (-0.5, 0.5)
-Z_RANGE = (0.0, 0.8)
+Z_RANGE = (0, 1.5)
 SCALE_RANGE = (0.1, 0.20)
 G_BUBBLE = 0.02 # effective gravity on the bubble with drag
 

@@ -59,8 +59,7 @@ class BaxterFK:
 
         # map child to parent
         self.joints_by_child = {joint.find("child").get("link"): joint for joint in root.findall("joint")}
-        
-        # save it -- to fix over a minute computation method1
+
         self.chains = {}
         for side in ("left", "right"):
             link = f"{side}_gripper"

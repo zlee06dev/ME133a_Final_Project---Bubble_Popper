@@ -1,0 +1,203 @@
+import sys, os, argparse, time
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'bubble_ik'))
+
+from bubble_ik.dual_ik import BaxterDualIK, WEIGHTS, PREFERRED, SPHERE_TOL
+
+URDF = os.path.join(os.path.dirname(__file__), '..', 'baxter', 'baxter_description', 'urdf', 'baxter.urdf')
+
+Q_INITIAL = np.array([0.0, -0.5, 0.0, 0.8, 0.0, 0.4, 0.0])
+
+X_RANGE = (0.3, 1.0)
+Y_RANGE = (-0.5, 0.5)
+Z_RANGE = (0.0, 1.5)
+G_BUBBLE = 0.02
+T_REACT = 2.0
+
+
+def run_grid(dual, radius, nx=5, ny=5, nz=4):
+    results = []
+    q_left = Q_INITIAL.copy()
+    q_right = Q_INITIAL.copy()
+
+    xs = np.linspace(*X_RANGE, nx)
+    ys = np.linspace(*Y_RANGE, ny)
+    zs = np.linspace(max(Z_RANGE[0], 0.1), Z_RANGE[1], nz)
+
+    total = nx * ny * nz
+    done = 0
+
+    for x in xs:
+        for y in ys:
+            for z in zs:
+                center = np.array([x, y, z])
+                h_lower = 0.0
+                h_upper = max(z - 0.5 * G_BUBBLE * T_REACT**2, h_lower)
+
+                t0 = time.perf_counter()
+                result = dual.solve(center, radius, q_left, q_right,
+                                    h_lower=h_lower, h_upper=h_upper)
+                dt = time.perf_counter() - t0
+
+                done += 1
+                entry = {
+                    'x': x, 'y': y, 'z': z, 'radius': radius,
+                    'h_lower': h_lower, 'h_upper': h_upper,
+                    'success': result is not None, 'solve_time': dt,
+                }
+
+                if result is not None:
+                    costs = result['cost_components']
+                    entry.update({
+                        'cost_total': result['cost'],
+                        'cost_before': result['cost_before'],
+                        'cost_posture': costs[0],
+                        'cost_midpoint': costs[1],
+                        'cost_injured': costs[2],
+                        'cost_healthy': costs[3],
+                        'cost_height': costs[4],
+                        'cost_crossing': costs[5],
+                        'status': result['secondary_status'],
+                        'error': result['error'],
+                        'midpoint_ratio': result['midpoint_ratio'],
+                        'crossed': result['crossed'],
+                        'bubble_height': result['bubble_height'],
+                        'cost_improvement': result['cost_before'] - result['cost'],
+                        'q': result['q'].tolist(),
+                    })
+
+                    pref_tiled = np.tile(PREFERRED, (2, 1))
+                    q14 = result['q']
+                    outside = np.sum((q14 < pref_tiled[:, 0]) | (q14 > pref_tiled[:, 1]))
+                    entry['joints_outside_preferred'] = int(outside)
+                    at_limit = np.sum(
+                        (np.abs(q14 - dual.limits[:, 0]) < 0.01) |
+                        (np.abs(q14 - dual.limits[:, 1]) < 0.01))
+                    entry['joints_at_limit'] = int(at_limit)
+
+                results.append(entry)
+
+                if done % 10 == 0 or done == total:
+                    print(f"  [{done}/{total}]", end='\r')
+
+    print()
+    return results
+
+
+def print_summary(results):
+    total = len(results)
+    successes = [r for r in results if r['success']]
+    failures = [r for r in results if not r['success']]
+    n_ok = len(successes)
+
+    print(f"\n{'='*60}")
+    print(f"  GRID TEST SUMMARY")
+    print(f"{'='*60}")
+    print(f"  Total cases:   {total}")
+    print(f"  Success:       {n_ok} ({100*n_ok/total:.1f}%)")
+    print(f"  Failed:        {len(failures)} ({100*len(failures)/total:.1f}%)")
+
+    if failures:
+        xs = [r['x'] for r in failures]
+        ys = [r['y'] for r in failures]
+        zs = [r['z'] for r in failures]
+        print(f"  Failure region: x=[{min(xs):.2f},{max(xs):.2f}] "
+              f"y=[{min(ys):.2f},{max(ys):.2f}] z=[{min(zs):.2f},{max(zs):.2f}]")
+
+    if not successes:
+        print("  No successful solves — check URDF path and primary solver params")
+        return
+
+    print(f"\n--- Timing ---")
+    times = [r['solve_time'] for r in successes]
+    print(f"  Mean: {np.mean(times)*1000:.0f} ms   "
+          f"Max: {np.max(times)*1000:.0f} ms   "
+          f"Min: {np.min(times)*1000:.0f} ms")
+
+    print(f"\n--- Secondary Status ---")
+    statuses = {}
+    for r in successes:
+        s = r['status']
+        statuses[s] = statuses.get(s, 0) + 1
+    for s, count in sorted(statuses.items(), key=lambda x: -x[1]):
+        print(f"  {s:30s} {count:4d} ({100*count/n_ok:.1f}%)")
+
+    print(f"\n--- Cost Components (mean / max over successful) ---")
+    names = ['posture', 'midpoint', 'injured', 'healthy', 'height', 'crossing']
+    for i, name in enumerate(names):
+        key = f'cost_{name}'
+        vals = [r[key] for r in successes]
+        print(f"  [{i+1}] {name:12s}  w={WEIGHTS[i]:.1f}  "
+              f"mean={np.mean(vals):.4f}  max={np.max(vals):.4f}  "
+              f"zero={sum(1 for v in vals if v < 1e-8):d}/{n_ok}")
+
+    print(f"\n--- Key Flags ---")
+    crossed = sum(1 for r in successes if r['crossed'])
+    print(f"  Crossed:                {crossed}/{n_ok} ({100*crossed/n_ok:.1f}%)")
+
+    mr = [r['midpoint_ratio'] for r in successes]
+    print(f"  Midpoint ratio:         mean={np.mean(mr):.3f}  max={np.max(mr):.3f}")
+
+    errs = [r['error'] for r in successes]
+    print(f"  Sphere error:           mean={np.mean(errs):.2e}  max={np.max(errs):.2e}")
+
+    outside = [r['joints_outside_preferred'] for r in successes]
+    print(f"  Joints outside pref:    mean={np.mean(outside):.1f}  max={max(outside)}")
+
+    at_lim = [r['joints_at_limit'] for r in successes]
+    print(f"  Joints at hard limit:   mean={np.mean(at_lim):.1f}  max={max(at_lim)}")
+
+    impr = [r['cost_improvement'] for r in successes]
+    print(f"  Cost improvement:       mean={np.mean(impr):.3f}  max={np.max(impr):.3f}")
+
+    print(f"\n--- Worst 5 by total cost ---")
+    worst = sorted(successes, key=lambda r: -r['cost_total'])[:5]
+    for r in worst:
+        print(f"  ({r['x']:.2f}, {r['y']:.2f}, {r['z']:.2f})  "
+              f"cost={r['cost_total']:.3f}  status={r['status']}  "
+              f"crossed={r['crossed']}  mr={r['midpoint_ratio']:.3f}")
+
+    print()
+
+
+def write_csv(results, path):
+    import csv
+    if not results:
+        return
+    keys = [k for k in results[0].keys() if k != 'q']
+    with open(path, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=keys, extrasaction='ignore')
+        w.writeheader()
+        w.writerows(results)
+    print(f"Results written to {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Grid test for dual-arm IK')
+    parser.add_argument('--radius', type=float, default=0.075)
+    parser.add_argument('--nx', type=int, default=5)
+    parser.add_argument('--ny', type=int, default=5)
+    parser.add_argument('--nz', type=int, default=4)
+    parser.add_argument('--csv', type=str, default=None)
+    args = parser.parse_args()
+
+    urdf = os.path.abspath(URDF)
+    if not os.path.exists(urdf):
+        print(f"URDF not found: {urdf}")
+        sys.exit(1)
+
+    print(f"Loading URDF: {urdf}")
+    dual = BaxterDualIK(urdf)
+
+    print(f"Running {args.nx}x{args.ny}x{args.nz} grid, radius={args.radius}")
+    results = run_grid(dual, args.radius, args.nx, args.ny, args.nz)
+
+    print_summary(results)
+
+    if args.csv:
+        write_csv(results, args.csv)
+
+
+if __name__ == '__main__':
+    main()

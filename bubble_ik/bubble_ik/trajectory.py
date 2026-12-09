@@ -36,12 +36,11 @@ Q_INITIAL = np.array([0.0, -0.5, 0.0, 0.8, 0.0, 0.4, 0.0]) # per arm
 STANDOFF = 0.03 # pre-contact distance
 SQUEEZE = 0.03
 
-T_APPROACH_MIN = 2.0
+T_APPROACH_MIN = 1.0
 T_CONTACT = 1.0
-T_HOLD = 0.5
-T_SQUEEZE = 1.0
+T_HOLD = 0.2
+T_SQUEEZE = 0.4
 T_RETREAT = 1.5
-T_HOME = 3.0
 T_REACT = T_APPROACH_MIN + T_CONTACT
 
 SEC_GAIN = 2.0
@@ -162,6 +161,10 @@ class TrajectoryNode(Node):
                 self.pL_pop = cpop + rpop * nL
                 self.pR_pop = cpop + rpop * nR
                 self.qs = best['q']
+                #save position
+                (self.pL_start, _, _, _) = self.left_chain.fkin(self.qc[:7])
+                (self.pR_start, _, _, _) = self.right_chain.fkin(self.qc[7:14])
+                self.qs_start = self.qc.copy()
 
                 self.pubevent.publish(String(data='spawn'))
                 self.caught = False
@@ -174,8 +177,10 @@ class TrajectoryNode(Node):
 
         if self.t0 is None:
             (s, sdot) = (0.0, 0.0)
-            (pLa, pLb, pRa, pRb) = (self.p0L, self.p0L, self.p0R, self.p0R)
-            qs = self.q0
+            (pL_start, _, _, _) = self.left_chain.fkin(self.qc[:7])
+            (pR_start, _, _, _) = self.right_chain.fkin(self.qc[7:14])
+            (pLa, pLb, pRa, pRb) = (pL_start, pL_start, pR_start, pR_start)
+            qs = self.qc
         
         else:
             t = self.t - self.t0
@@ -184,11 +189,10 @@ class TrajectoryNode(Node):
             t3 = t2 + T_HOLD
             t4 = t3 + T_SQUEEZE
             t5 = t4 + T_RETREAT
-            t6 = t5 + T_HOME
 
-            if t < t1: # home --> pre-contact
+            if t < t1: # start position --> pre-contact
                 (s, sdot) = goto5(t, t1, 0.0, 1.0)
-                (pLa, pLb, pRa, pRb) = (self.p0L, self.pL_pre, self.p0R, self.pR_pre)
+                (pLa, pLb, pRa, pRb) = (self.pL_start, self.pL_pre, self.pR_start, self.pR_pre)
                 qs = self.qs
 
             elif t < t2: # pre-contact --> contact
@@ -218,15 +222,10 @@ class TrajectoryNode(Node):
                 (pLa, pLb, pRa, pRb) = (self.pL_pop, self.pL_pre, self.pR_pop, self.pR_pre)
                 qs = self.qs
 
-            elif t < t6: # go back to home
-                (s, sdot) = goto5(t - t5, T_HOME, 0.0, 1.0)
-                (pLa, pLb, pRa, pRb) = (self.pL_pre, self.p0L, self.pR_pre, self.p0R)
-                qs = self.q0
-
-            else: # back home
+            else: # done, wait for next
                 (s, sdot) = (0.0, 0.0)
-                (pLa, pLb, pRa, pRb) = (self.p0L, self.p0L, self.p0R, self.p0R)
-                qs = self.q0
+                (pLa, pLb, pRa, pRb) = (self.pL_pre, self.pL_pre, self.pR_pre, self.pR_pre)
+                qs = self.qs
                 self.t0 = None
                 self.get_logger().info("Waiting for next bubble...")
 

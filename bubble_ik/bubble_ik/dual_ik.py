@@ -4,10 +4,9 @@ import numpy as np
 from .ik import BaxterIK
 
 # constants
-#fml: I test and think this range is suitable, but may need edit
 PREFERRED = np.array([
     [-0.6, 0.6],    # s0
-    [-0.6, 0.6],    # s1   -- fml: the previous one center at -0.5, but i think 0 is more suitable
+    [-0.8, 0.8],    # s1
     [-1.5, 1.5],    # e0
     [0.3, 1.8],     # e1
     [-2.0, 2.0],    # w0
@@ -15,23 +14,16 @@ PREFERRED = np.array([
     [-2.0, 2.0]     # w2
 ])
 POSTURE_SCALE = np.array([0.3, 0.3, 0.5, 0.3, 0.5, 0.2, 0.5])
-#fml: haven't test this weight a lot yet, may need edit in future
-#Posture, midpoint, injured, healthy, early catch preference
 WEIGHTS = np.array([7., 4., 3., 1., 0.2, 6.])
-#fml: also need more test
 MIDPOINT_ZONE = 0.1
 MIDPOINT_SCALE = 0.1
 DAMPING = 0.05
-#fml: use old tol here, but is it suitable?
-TOL = 0.004
 MAX_ITER_PRIMARY = 100
-MAX_ITER_SECONDARY = 150
-#fml: also need to get more test to edit this secondary gain
-SECONDARY_GAIN = 0.12
+MAX_ITER_SECONDARY = 300
+SECONDARY_GAIN = 0.2
 PROJECTED_TOL = 0.0004
 COST_TOL = 0.0000001
 STEP_CLAMP = 0.10
-RELAXATION = 0.8
 SPHERE_TOL = 0.00001
 #fml: height scale may need change
 HEIGHT_SCALE = 0.2
@@ -41,20 +33,8 @@ class BaxterDualIK:
     def __init__(self, urdf_path):
         self.ik = BaxterIK(urdf_path)
         self.limits = np.vstack((self.ik.limits["left"], self.ik.limits["right"]))
-        self._geometry_cache = None
-
-    def positions(self, q):
-        q = np.asarray(q, dtype=float).reshape(14)
-        return (self.ik.position("left", q[:7]), self.ik.position("right", q[7:]))
-
-    def jacobian(self, q):
-        q = np.asarray(q, dtype=float).reshape(14)
-        J = np.zeros((6, 14), dtype=float)
-        J[:3, :7] = self.ik.jacobian("left", q[:7])
-        J[3:, 7:] = self.ik.jacobian("right", q[7:])
-        return J
+        self.geom = None
        
-    #delete all previous method and use midpoint
     @staticmethod
     def bubble_center(center_spawn, h):
         c = np.asarray(center_spawn, dtype=float).reshape(3).copy()
@@ -63,18 +43,20 @@ class BaxterDualIK:
 
     def geometry(self, z, center):
         key = np.r_[z, center]
-        cache = self._geometry_cache
+        cache = self.geom
         if cache is not None and np.array_equal(key, cache[0]):
             return cache[1]
         pL, _, JL, _ = self.ik.kinematics('left', z[:7])
         pR, _, JR, _ = self.ik.kinematics('right', z[7:14])
         c = self.bubble_center(center, z[14])
-        A, B = np.zeros((3, 15)), np.zeros((3, 15))
-        A[:, :7], B[:, 7:14] = JL, JR
-        A[2, 14] = B[2, 14] = -1.
+        A = np.zeros((3, 15))
+        B = np.zeros((3, 15))
+        A[:, :7] = JL
+        B[:, 7:14] = JR
+        A[2, 14] = -1 
+        B[2, 14] = -1
         data = (pL-c, pR-c, A, B, c)
-        self._geometry_cache = (key, data)
-        # get (a (from left hand to bubble), b, da/dz, db/dz, c)
+        self.geom = (key, data)
         return data
      
     #define primary task to be the distance from hand to bubble center be r
@@ -112,9 +94,8 @@ class BaxterDualIK:
         if excess > 0:
             G[1] = (excess / MIDPOINT_SCALE**2) * (m / d) @ ((A+B)/(2*radius))
          
-        #fml: the parameters for injured and healthy arm may still need edit here given more tests    
         #3: injured left arm
-        costs[2], G[2, :7] = self.range_penalty(z[:7] - q_current[:7],-0.15,0.15,0.3)
+        costs[2], G[2, :7] = self.range_penalty(z[:7] - q_current[:7],-0.25,0.25,0.3)
         
         #4: healthy right arm
         costs[3], G[3, 7:14] = self.range_penalty(z[7:14] - q_current[7:14],-0.4,0.4,0.6)
@@ -127,7 +108,6 @@ class BaxterDualIK:
             costs[4] = .5*(excess/scale)**2
             G[4, 14] = -excess/scale**2
         
-        #fml: parameters may need edit here    
         #6: anti-crossing
         dside = np.array([a[1], -b[1]]) / radius
         Dside = np.vstack((A[1], -B[1])) / radius
@@ -143,45 +123,8 @@ class BaxterDualIK:
     def secondary_gradient(self, z, q_current, center, radius, h_lower, h_upper):
         _, G = self.secondary_terms(z, q_current, center, radius, h_lower, h_upper)
         return WEIGHTS @ G
-    
-    #previous one, but leave it here just in case
-    def solve_primary(self, target_left, target_right, q_left_initial, q_right_initial, max_iter=MAX_ITER_PRIMARY, tol=TOL):
-        targets = np.concatenate((
-            np.asarray(target_left, dtype=float).reshape(3),
-            np.asarray(target_right, dtype=float).reshape(3)))
-
-        q = np.concatenate((
-            np.asarray(q_left_initial, dtype=float).reshape(7),
-            np.asarray(q_right_initial, dtype=float).reshape(7))).copy()
-
-        if max_iter < 1 or tol <= 0 or DAMPING <= 0:
-            raise ValueError("Invalid IK parameters")
-
-        if not np.all(np.isfinite(targets)) or not np.all(np.isfinite(q)):
-            raise ValueError("Targets and joint angles must be finite")
-        q = np.clip(q, self.limits[:, 0], self.limits[:, 1])
-        for iteration in range(max_iter):
-            p_left, p_right = self.positions(q)
-            current_positions = np.concatenate((p_left, p_right))
-            error = targets - current_positions
-            left_error = np.linalg.norm(error[:3])
-            right_error = np.linalg.norm(error[3:])
-            largest_error = max(left_error, right_error)
-
-            if largest_error < tol:
-                return (q.copy(), True, float(largest_error), iteration)
-            J = self.jacobian(q)
-            A = J @ J.T + DAMPING**2 * np.eye(6)
-            dq = J.T @ np.linalg.solve(A, error)
-            dq = np.clip(dq, -STEP_CLAMP, STEP_CLAMP)
-            q = np.clip(q + RELAXATION * dq, self.limits[:, 0], self.limits[:, 1])
-
-        p_left, p_right = self.positions(q)
-        largest_error = max(np.linalg.norm(targets[:3] - p_left),np.linalg.norm(targets[3:] - p_right))
-
-        return (q.copy(), bool(largest_error < tol), float(largest_error), max_iter)
         
-    def solve_sphere_primary(self, z, center, radius, h_lower, h_upper, max_iter=MAX_ITER_PRIMARY, tol=SPHERE_TOL):
+    def solve_primary(self, z, center, radius, h_lower, h_upper, max_iter=MAX_ITER_PRIMARY, tol=SPHERE_TOL):
         z = np.asarray(z, dtype=float).reshape(15).copy()
         lower = np.r_[self.limits[:, 0], h_lower]
         upper = np.r_[self.limits[:, 1], h_upper]
@@ -241,7 +184,7 @@ class BaxterDualIK:
             #line search: dont know how far should move so try different ones and find the best
             for alpha in (1., .5, .25, .125, .0625, .015625, .00390625):
                 trial = np.clip(z + alpha * dz, lower, upper)
-                trial, success, _, _ = self.solve_sphere_primary(trial, center, radius, h_lower, h_upper, max_iter=12)
+                trial, success, _, _ = self.solve_primary(trial, center, radius, h_lower, h_upper, max_iter=12)
                 if not success:
                     continue
                 new_cost = self.secondary_cost(trial, *args)
@@ -270,7 +213,7 @@ class BaxterDualIK:
         if not np.all(np.isfinite([h_lower, h_upper])) or h_lower > h_upper:
             return None
         z0 = np.r_[q_current, h_upper]
-        z, success, error, iterations = self.solve_sphere_primary(
+        z, success, error, iterations = self.solve_primary(
             z0, center, radius, h_lower, h_upper)
         if not success:
             return None
