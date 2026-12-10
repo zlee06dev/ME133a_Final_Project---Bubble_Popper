@@ -5,7 +5,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'bubble_ik'))
 
 from bubble_ik.dual_ik import BaxterDualIK, WEIGHTS, PREFERRED, SPHERE_TOL
 
-URDF = os.path.join(os.path.dirname(__file__), '..', 'baxter', 'baxter_description', 'urdf', 'baxter.urdf')
+JOINT_NAMES = ("s0", "s1", "e0", "e1", "w0", "w1", "w2")
+
+URDF = os.path.join(os.path.dirname(__file__), '..', '..', 'baxter', 'baxter_description', 'urdf', 'baxter.urdf')
 
 Q_INITIAL = np.array([0.0, -0.5, 0.0, 0.8, 0.0, 0.4, 0.0])
 
@@ -64,11 +66,14 @@ def run_grid(dual, radius, nx=5, ny=5, nz=4):
                         'crossed': result['crossed'],
                         'bubble_height': result['bubble_height'],
                         'cost_improvement': result['cost_before'] - result['cost'],
-                        'q': result['q'].tolist(),
                     })
 
-                    pref_tiled = np.tile(PREFERRED, (2, 1))
                     q14 = result['q']
+                    for i, name in enumerate(JOINT_NAMES):
+                        entry[f'L_{name}'] = float(q14[i])
+                        entry[f'R_{name}'] = float(q14[i + 7])
+
+                    pref_tiled = np.tile(PREFERRED, (2, 1))
                     outside = np.sum((q14 < pref_tiled[:, 0]) | (q14 > pref_tiled[:, 1]))
                     entry['joints_outside_preferred'] = int(outside)
                     at_limit = np.sum(
@@ -165,7 +170,7 @@ def write_csv(results, path):
     import csv
     if not results:
         return
-    keys = [k for k in results[0].keys() if k != 'q']
+    keys = list(results[0].keys())
     with open(path, 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=keys, extrasaction='ignore')
         w.writeheader()

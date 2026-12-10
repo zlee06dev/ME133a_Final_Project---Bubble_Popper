@@ -3,29 +3,27 @@ import numpy as np
 
 from .ik import BaxterIK
 
-# constants
 PREFERRED = np.array([
-    [-0.6, 0.6],    # s0
-    [-0.8, 0.8],    # s1
-    [-1.5, 1.5],    # e0
-    [0.3, 1.8],     # e1
-    [-2.0, 2.0],    # w0
-    [-0.5, 0.5],    # w1
-    [-2.0, 2.0]     # w2
+    [-1.4,  1.4],    # s0
+    [-2.1,  0.0],    # s1
+    [-1.0,  1.1],    # e0
+    [ 0.3,  2.2],    # e1
+    [-0.3,  0.3],    # w0
+    [ 0.0,  1.1],    # w1
+    [-0.5,  0.5]     # w2
 ])
 POSTURE_SCALE = np.array([0.3, 0.3, 0.5, 0.3, 0.5, 0.2, 0.5])
-WEIGHTS = np.array([7., 4., 3., 1., 0.2, 6.])
+WEIGHTS = np.array([7.0, 4.0, 2.0, 1.0, 0.2, 6.0])
 MIDPOINT_ZONE = 0.1
 MIDPOINT_SCALE = 0.1
 DAMPING = 0.05
 MAX_ITER_PRIMARY = 100
-MAX_ITER_SECONDARY = 300
-SECONDARY_GAIN = 0.2
+MAX_ITER_SECONDARY = 150
+SECONDARY_GAIN = 0.1
 PROJECTED_TOL = 0.0004
 COST_TOL = 0.0000001
 STEP_CLAMP = 0.10
 SPHERE_TOL = 0.00001
-#fml: height scale may need change
 HEIGHT_SCALE = 0.2
 
 class BaxterDualIK:
@@ -95,10 +93,10 @@ class BaxterDualIK:
             G[1] = (excess / MIDPOINT_SCALE**2) * (m / d) @ ((A+B)/(2*radius))
          
         #3: injured left arm
-        costs[2], G[2, :7] = self.range_penalty(z[:7] - q_current[:7],-0.25,0.25,0.3)
+        costs[2], G[2, :7] = self.range_penalty(z[:7] - q_current[:7],-0.55,0.55,0.3)
         
         #4: healthy right arm
-        costs[3], G[3, 7:14] = self.range_penalty(z[7:14] - q_current[7:14],-0.4,0.4,0.6)
+        costs[3], G[3, 7:14] = self.range_penalty(z[7:14] - q_current[7:14],-0.7,0.7,0.6)
         
         #5: bubble height
         span = h_upper - h_lower
@@ -228,11 +226,17 @@ class BaxterDualIK:
         c = self.bubble_center(center, z[14])
         return {
             "q": z[:14].copy(), "q_left": z[:7].copy(), "q_right": z[7:14].copy(),
-            "z": z.copy(), "target_left": tgt_l, "target_right": tgt_r,
+            "z": z.copy(), 
+            "target_left": tgt_l, 
+            "target_right": tgt_r,
             "position_left": act_l, "position_right": act_r,
-            "bubble_height": float(z[14]), "center_pop": c,
-            "cost_before": float(cost_before), "cost": float(WEIGHTS @ costs),
-            "cost_components": costs, "error": float(error), "secondary_status": status,
+            "bubble_height": float(z[14]), 
+            "center_pop": c,
+            "cost_before": float(cost_before), 
+            "cost": float(WEIGHTS @ costs),
+            "cost_components": costs, 
+            "error": float(error), 
+            "secondary_status": status,
             "midpoint_ratio": float(np.linalg.norm((act_l + act_r)/2 - c) / radius),
             "crossed": bool(act_l[1] <= act_r[1]),
         }
