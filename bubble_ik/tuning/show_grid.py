@@ -10,7 +10,6 @@ from visualization_msgs.msg import Marker, MarkerArray
 GREEN = ColorRGBA(r=0.2, g=0.8, b=0.3, a=0.6)
 RED = ColorRGBA(r=0.9, g=0.2, b=0.2, a=0.6)
 
-
 def load_csv(path):
     results = []
     with open(path, newline='') as f:
